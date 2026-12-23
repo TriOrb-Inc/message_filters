@@ -140,6 +140,7 @@ struct ApproximateTime : public PolicyBase<M0, M1, M2, M3, M4, M5, M6, M7, M8>
     num_non_empty_deques_ = rhs.num_non_empty_deques_;
     pivot_time_ = rhs.pivot_time_;
     pivot_ = rhs.pivot_;
+    early_publish_tolerance_ = rhs.early_publish_tolerance_;
     max_interval_duration_ = rhs.max_interval_duration_;
     age_penalty_ = rhs.age_penalty_;
     candidate_start_ = rhs.candidate_start_;
@@ -268,6 +269,14 @@ struct ApproximateTime : public PolicyBase<M0, M1, M2, M3, M4, M5, M6, M7, M8>
     // For correctness we only need age_penalty > -1.0, but most likely a negative age_penalty is a mistake.
     RCUTILS_ASSERT(lower_bound >= rclcpp::Duration(0,0));
     inter_message_lower_bounds_[i] = lower_bound;
+  }
+
+  /// Accept a buffered candidate within this timestamp span instead of waiting for more input.
+  /// Zero (default) disables early publication. This does not limit wall-clock waiting time.
+  void setEarlyPublishTolerance(rclcpp::Duration tolerance)
+  {
+    assert(tolerance >= rclcpp::Duration(0, 0));
+    early_publish_tolerance_ = tolerance;
   }
 
   void setMaxIntervalDuration(rclcpp::Duration max_interval_duration) {
@@ -784,6 +793,13 @@ private:
       }
       else if (num_non_empty_deques_ < (uint32_t)RealTypeCount::value)
       {
+        // Only relax optimality after considering the messages already buffered.
+        if (early_publish_tolerance_.nanoseconds() > 0 &&
+          candidate_end_ - candidate_start_ <= early_publish_tolerance_)
+        {
+          publishCandidate();
+          continue;
+        }
         uint32_t num_non_empty_deques_before_virtual_search = num_non_empty_deques_;
 
         // Before giving up, use the rate bounds, if provided, to further try to prove optimality
@@ -849,6 +865,7 @@ private:
   uint32_t pivot_;  // Equal to NO_PIVOT if there is no candidate
   std::mutex data_mutex_;  // Protects all of the above
 
+  rclcpp::Duration early_publish_tolerance_{0, 0};
   rclcpp::Duration max_interval_duration_; // TODO: initialize with a parameter
   double age_penalty_;
 
