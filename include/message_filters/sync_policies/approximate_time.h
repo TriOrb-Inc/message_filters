@@ -227,6 +227,20 @@ struct ApproximateTime : public PolicyBase<M0, M1, M2, M3, M4, M5, M6, M7, M8>
     {
       checkInterMessageBound<i>();
     }
+    // With early publication enabled, estimate the cost of waiting from
+    // progress on any input. This assumes the streams advance together.
+    if (early_publish_tolerance_.nanoseconds() > 0 && pivot_ != NO_PIVOT) {
+      using Message = typename std::tuple_element<i, Messages>::type;
+      const auto stamp = message_filters::message_traits::TimeStamp<Message>::value(*evt.getMessage());
+      if (stamp >= candidate_end_ &&
+        (stamp - candidate_end_) * (1 + age_penalty_) >= pivot_time_ - candidate_start_)
+      {
+        publishCandidate();
+        if (num_non_empty_deques_ == (uint32_t)RealTypeCount::value) {
+          process();
+        }
+      }
+    }
     // Check whether we have more messages than allowed in the queue.
     // Note that during the above call to process(), queue i may contain queue_size_+1 messages.
     std::vector<typename std::tuple_element<i, Events>::type>& past = std::get<i>(past_);
@@ -272,6 +286,7 @@ struct ApproximateTime : public PolicyBase<M0, M1, M2, M3, M4, M5, M6, M7, M8>
   }
 
   /// Accept a buffered candidate within this timestamp span instead of waiting for more input.
+  /// For wider candidates, use progress on any input to estimate the cost of waiting.
   /// Zero (default) disables early publication. This does not limit wall-clock waiting time.
   void setEarlyPublishTolerance(rclcpp::Duration tolerance)
   {
